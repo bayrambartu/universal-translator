@@ -2,14 +2,19 @@ package main
 
 import (
 	"net/http"
+	"os"
 	"reflect"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
+	"github.com/go-playground/locales/en"
+	"github.com/go-playground/locales/es"
 	"github.com/go-playground/locales/tr"
 	ut "github.com/go-playground/universal-translator"
 	"github.com/go-playground/validator/v10"
+	enTranslations "github.com/go-playground/validator/v10/translations/en"
+	esTranslations "github.com/go-playground/validator/v10/translations/es"
 	trTranslations "github.com/go-playground/validator/v10/translations/tr"
 )
 
@@ -20,10 +25,10 @@ type Person struct {
 
 var translator ut.Translator
 
-func initValidator() {
+func initValidator(lang string) {
 	v, ok := binding.Validator.Engine().(*validator.Validate)
 	if !ok {
-		panic("validator engine alınamadı")
+		panic("validator engine cannot get")
 	}
 
 	v.RegisterTagNameFunc(func(field reflect.StructField) string {
@@ -38,25 +43,46 @@ func initValidator() {
 		return name
 	})
 
-	// create a new translator for Turkish (locale)
+	// create a new translator
 	trLocale := tr.New()
+	esLocale := es.New()
+	enLocale := en.New()
 
 	// create a new universal translator with Turkish locale
-	uni := ut.New(trLocale, trLocale)
+	uni := ut.New(enLocale, enLocale, trLocale, esLocale)
 
-	// get the translator for Turkish
-	translator, _ = uni.GetTranslator("tr")
-
-	if err := trTranslations.RegisterDefaultTranslations(v, translator); err != nil {
-		panic(err)
+	translator, ok = uni.GetTranslator(lang)
+	if !ok {
+		translator, _ = uni.GetTranslator("en")
 	}
+
+	switch lang {
+	case "tr":
+		if err := trTranslations.RegisterDefaultTranslations(v, translator); err != nil {
+			panic(err)
+		}
+	case "es":
+		if err := esTranslations.RegisterDefaultTranslations(v, translator); err != nil {
+			panic(err)
+		}
+	default:
+		if err := enTranslations.RegisterDefaultTranslations(v, translator); err != nil {
+			panic(err)
+		}
+	}
+
 }
+
 func main() {
-	initValidator()
+	lang := strings.ToLower(strings.TrimSpace(os.Getenv("APP_LANG")))
+	if lang == "" {
+		lang = "en"
+	}
+	initValidator(lang)
 	r := gin.Default()
 
 	r.GET("/hello", func(c *gin.Context) {
-		c.String(http.StatusOK, "merhaba dunya")
+		c.String(http.StatusOK, "hello world")
 		// c.JSON(http.StatusOK, gin.H{"message": "merhaba dunya"})
 	})
 
@@ -77,20 +103,18 @@ func main() {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		// c.ShouldBindJSON -->  hem JSON parse hem de binding tag'lerine göre doğrulama yapıyor, hepsi bir arada.
+		// c.ShouldBindJSON -->  json parse and binding.Validator.Engine
 		c.JSON(http.StatusOK, gin.H{"message": "Person received", "person": person})
 
 		/*
-					c.ShouldBindJSON(&person)'ın içinde aslında şu adımlar oluyor (Gin'in kaynak kodunu özetlersek):
+					c.ShouldBindJSON(&person)
 
-			-Request body'sini oku, JSON'ı struct'a decode et (json.Unmarshal benzeri)
-			-Decode başarılıysa, struct'ı binding.Validator.Engine() üzerinden otomatik doğrula
-			-binding.Validator.Engine() dediğimiz şey aslında arka planda bir *validator.
-			Validate instance'ı — Gin başlangıçta bunu kendisi oluşturup global olarak saklıyor.
+			- read Request body, decode to JSON body (like json.Unmarshal )
+			- if decode successful, automatically validate struct via binding.Validator.Engine()
+
 		*/
 	})
 
 	r.Run(":8080")
-	//r.Run(":8080") aslında arka planda tam olarak şunu yapıyor:
-	//http.ListenAndServe(":8080", r)
+
 }
